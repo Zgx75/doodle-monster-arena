@@ -1,5 +1,6 @@
 import { createDrawingBoard } from './canvas.js';
-import { createBattlePlayer, simulateBattle } from './battle.js';
+import { createRealtimeBattle, createBattlePlayer, simulateBattle } from './battle.js';
+import { createKeyboardBattle } from './keyboard-battle.js';
 import { mountArena, mountMonsterPreview } from './monster-3d.js';
 import { prepareArtwork } from './source-shape.js';
 import { presets } from './presets.js';
@@ -43,21 +44,49 @@ function node(tag, value, className) {
 
 function setStage(id) {
   for (const section of document.querySelectorAll('main > section')) section.hidden = section.id !== id;
-  const bestiaryMode = id === 'bestiary' || (id === 'battle' && battleOrigin === 'bestiary');
+  const stage = get(id);
+  const heading = stage.querySelector('h1');
+  const inDetail = id === 'monster-detail';
+  const rosterVisible = id === 'bestiary' || inDetail;
+  if (rosterVisible) stage.append(get('roster-tray'));
+  const bestiaryMode = rosterVisible || (id === 'battle' && battleOrigin === 'bestiary');
   get('steps').hidden = bestiaryMode;
   get(bestiaryMode ? 'nav-bestiary' : 'nav-draw').setAttribute('aria-current', 'page');
   get(bestiaryMode ? 'nav-draw' : 'nav-bestiary').removeAttribute('aria-current');
-  document.title = bestiaryMode ? '怪獸圖鑑｜塗鴉怪獸競技場' : '塗鴉怪獸競技場';
+  const title = bestiaryMode ? '怪獸圖鑑｜塗鴉怪獸競技場' : '塗鴉怪獸競技場';
+  document.title = inDetail ? heading.textContent + '｜' + title : title;
   for (const step of get('steps').children) {
     if (step.dataset.step === id) step.setAttribute('aria-current', 'step');
     else step.removeAttribute('aria-current');
   }
   window.scrollTo(0, 0);
-  get(id).querySelector('h1').focus({ preventScroll: true });
+  heading.focus({ preventScroll: true });
 }
 
 function disposePreviews() {
   for (const dispose of previewDisposers.splice(0)) dispose();
+}
+
+function renderStats(container, values) {
+  container.replaceChildren(...stats.map(([key, name, max]) => {
+    const row = node('div', '', 'stat');
+    const bar = document.createElement('meter');
+    bar.setAttribute('aria-label', name);
+    bar.max = max;
+    bar.value = values[key];
+    row.append(node('span', name), bar, node('strong', values[key]));
+    return row;
+  }));
+}
+
+function renderSkills(container, skills) {
+  container.replaceChildren(...skills.map((skill) => {
+    const item = document.createElement('li');
+    const heading = node('div', '', 'skill-heading');
+    heading.append(node('strong', skill.name), node('span', skillTypes[skill.type] + ' · ' + skill.power));
+    item.append(heading, node('p', skill.description));
+    return item;
+  }));
 }
 
 function renderCard(monster, image, side) {
@@ -88,22 +117,8 @@ function renderCard(monster, image, side) {
   }
   for (const feature of monster.visualFeatures) card.querySelector('.features').append(node('li', feature));
   card.querySelector('.story').textContent = monster.background;
-  for (const [key, name, max] of stats) {
-    const row = node('div', '', 'stat');
-    const bar = document.createElement('meter');
-    bar.setAttribute('aria-label', name);
-    bar.max = max;
-    bar.value = monster.stats[key];
-    row.append(node('span', name), bar, node('strong', monster.stats[key]));
-    card.querySelector('.stats').append(row);
-  }
-  for (const skill of monster.skills) {
-    const item = document.createElement('li');
-    const heading = node('div', '', 'skill-heading');
-    heading.append(node('strong', skill.name), node('span', skillTypes[skill.type] + ' · ' + skill.power));
-    item.append(heading, node('p', skill.description));
-    card.querySelector('.skills').append(item);
-  }
+  renderStats(card.querySelector('.stats'), monster.stats);
+  renderSkills(card.querySelector('.skills'), monster.skills);
   return card;
 }
 
@@ -205,15 +220,26 @@ get('edit-drawings').addEventListener('click', () => {
 });
 
 const battlePlayer = createBattlePlayer(get('battle'), mountArena);
-function playMatch({ monsters, images }, origin) {
+const keyboardBattle = createKeyboardBattle(get('player-controls'), battlePlayer, skillTypes);
+
+function stopMatch() {
+  keyboardBattle.stop();
+  battlePlayer.stop();
+}
+
+function playMatch({ monsters, images }, origin, mode) {
   battleOrigin = origin;
+  keyboardBattle.stop();
   disposePreviews();
   get('battle-result').hidden = true;
   get('winner-card').replaceChildren();
   get('keep-drawings-option').hidden = origin === 'bestiary';
   get('replay').textContent = origin === 'bestiary' ? '返回圖鑑' : '再來一場';
+  const twoPlayers = mode === 'local';
+  get('battle').dataset.mode = mode;
   setStage('battle');
-  battlePlayer.play(simulateBattle(...monsters), monsters, images, (result) => {
+  battlePlayer.start(monsters, images, (result) => {
+    keyboardBattle.stop();
     const winnerIndex = sides.indexOf(result.winner);
     const winner = monsters[winnerIndex];
     get('result-title').textContent = winner ? winner.name + ' 獲勝！' : '本場平手！';
@@ -222,14 +248,17 @@ function playMatch({ monsters, images }, origin) {
     get('battle-result').hidden = false;
     get('result-title').focus({ preventScroll: true });
     get('battle-result').scrollIntoView({ block: 'nearest', behavior: 'instant' });
-  });
+  }, twoPlayers);
+  if (twoPlayers) keyboardBattle.start(createRealtimeBattle(...monsters), monsters);
+  else battlePlayer.play(simulateBattle(...monsters));
 }
 
 get('start-battle').addEventListener('click', () => {
-  if (matchup && !pending) playMatch(matchup, 'draw');
+  if (matchup && !pending) playMatch(matchup, 'draw', get('drawing-battle-mode').value);
 });
 
 const selected = [];
+let detailMonster = null;
 const rosterCards = presets.map((monster) => {
   const card = get('preset-template').content.firstElementChild.cloneNode(true);
   const [icon, element] = elements[monster.element];
@@ -239,13 +268,10 @@ const rosterCards = presets.map((monster) => {
   card.querySelector('.preset-name').textContent = monster.name;
   card.querySelector('.preset-style').textContent = monster.specialty;
   card.querySelector('.preset-story').textContent = monster.background;
-  card.setAttribute('aria-label', monster.name + '，' + element + '屬性，' + monster.specialty);
-  card.addEventListener('click', () => {
-    const index = selected.indexOf(monster);
-    if (index >= 0) selected.splice(index, 1);
-    else if (selected.length < 2) selected.push(monster);
-    updateRoster();
-  });
+  const link = card.querySelector('.preset-link');
+  link.href = presetDetailsUrl(monster);
+  link.setAttribute('aria-label', '查看' + monster.name + '數值與技能');
+  card.querySelector('.preset-select').addEventListener('click', () => toggleSelection(monster));
   get('preset-roster').append(card);
   return card;
 });
@@ -254,30 +280,73 @@ function presetImage(monster) {
   return '/presets/' + monster.id + '.png';
 }
 
+function presetDetailsUrl(monster) {
+  return '#bestiary/' + monster.id;
+}
+
+function toggleSelection(monster) {
+  const index = selected.indexOf(monster);
+  if (index >= 0) selected.splice(index, 1);
+  else if (selected.length < 2) selected.push(monster);
+  updateRoster();
+}
+
+function updateSelectButton(button, monster) {
+  const slot = selected.indexOf(monster);
+  button.textContent = slot < 0 ? '選來對戰' : '取消選擇';
+  button.setAttribute('aria-label', button.textContent + ' ' + monster.name);
+  button.disabled = slot < 0 && selected.length === 2;
+  return slot;
+}
+
 function updateRoster() {
   get('pick-a').textContent = selected[0]?.name ?? '尚未選擇';
   get('pick-b').textContent = selected[1]?.name ?? '尚未選擇';
   get('start-preset-battle').disabled = selected.length !== 2;
   rosterCards.forEach((card, index) => {
-    const slot = selected.indexOf(presets[index]);
-    card.setAttribute('aria-pressed', String(slot >= 0));
-    card.disabled = slot < 0 && selected.length === 2;
+    const slot = updateSelectButton(card.querySelector('.preset-select'), presets[index]);
+    card.toggleAttribute('data-selected', slot >= 0);
     const badge = card.querySelector('.preset-pick');
     badge.hidden = slot < 0;
     badge.textContent = sides[slot] ?? '';
   });
+  if (detailMonster) updateSelectButton(get('detail-select'), detailMonster);
 }
+
+function renderPresetDetails(monster) {
+  detailMonster = monster;
+  get('monster-detail').dataset.theme = monster.theme;
+  get('detail-name').textContent = monster.name;
+  const [icon, element] = elements[monster.element];
+  get('detail-element').dataset.element = monster.element;
+  get('detail-element').textContent = icon + ' ' + element + '屬性';
+  get('detail-specialty').textContent = monster.specialty;
+  const portrait = get('detail-portrait');
+  portrait.src = presetImage(monster);
+  portrait.alt = monster.name + '的角色插圖';
+  get('detail-story').textContent = monster.background;
+  get('detail-features').replaceChildren(...monster.visualFeatures.map((feature) => node('li', feature)));
+  renderStats(get('detail-stats'), monster.stats);
+  renderSkills(get('detail-skills'), monster.skills);
+  updateSelectButton(get('detail-select'), monster);
+  setStage('monster-detail');
+}
+
+get('detail-select').addEventListener('click', () => {
+  if (detailMonster) toggleSelection(detailMonster);
+});
 
 get('start-preset-battle').addEventListener('click', () => {
   if (selected.length !== 2) return;
-  playMatch({ monsters: [...selected], images: selected.map(presetImage) }, 'bestiary');
+  playMatch({ monsters: [...selected], images: selected.map(presetImage) }, 'bestiary', get('preset-battle-mode').value);
 });
 
 get('replay').addEventListener('click', () => {
   disposePreviews();
-  battlePlayer.stop();
+  stopMatch();
   if (battleOrigin === 'bestiary') {
-    setStage('bestiary');
+    if (location.hash === '#bestiary') setStage('bestiary');
+    else location.hash = '#bestiary';
     return;
   }
   if (!get('keep-drawings').checked) {
@@ -290,7 +359,13 @@ get('replay').addEventListener('click', () => {
 function showRequestedPage() {
   generationRequest?.abort();
   disposePreviews();
-  battlePlayer.stop();
+  stopMatch();
+  const detail = presets.find((monster) => location.hash === presetDetailsUrl(monster));
+  if (detail) {
+    renderPresetDetails(detail);
+    return;
+  }
+  if (location.hash.startsWith('#bestiary/')) history.replaceState(null, '', '#bestiary');
   setStage(location.hash === '#bestiary' ? 'bestiary' : 'draw');
 }
 
@@ -303,5 +378,5 @@ for (const id of ['nav-bestiary', 'nav-draw']) {
   });
 }
 updateRoster();
-if (location.hash === '#bestiary') showRequestedPage();
+if (location.hash === '#bestiary' || location.hash.startsWith('#bestiary/')) showRequestedPage();
 showGenerationMode();

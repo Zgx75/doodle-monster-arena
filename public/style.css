@@ -305,14 +305,100 @@ meter::-moz-meter-bar { border: 0; border-radius: 99px; background: var(--accent
 .floating-number[data-side=B] { left: 71%; }
 .floating-number.heal { background: #227658; }
 .floating-number.buff, .floating-number.dodge { background: var(--purple); }
+.floating-number.guard, .floating-number.guarded { background: #286483; }
+.mode-picker {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .35rem;
+  color: var(--muted);
+  font-size: .79rem;
+  font-weight: 800;
+}
+.mode-picker select {
+  min-height: 38px;
+  padding: .3rem .4rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+}
+.roster-start { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: .45rem .65rem; }
+#battle[data-mode=local] > .section-heading { margin-bottom: clamp(.85rem, 2vw, 1.25rem); }
+#battle[data-mode=local] > .section-heading h1 { font-size: clamp(1.75rem, 4vw, 2.9rem); }
+#battle[data-mode=local] .arena { gap: clamp(.4rem, 1.45vw, 1rem); padding: clamp(.73rem, 2.25vw, 1.35rem); }
+#battle[data-mode=local] .battle-scene { height: clamp(181px, 26vw, 285px); }
+.player-controls { margin-top: 1rem; }
+.turn-instruction { margin: 0 0 .65rem; color: var(--muted); font-size: .86rem; text-align: center; }
+.player-panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(.65rem, 2vw, 1.15rem); }
+.player-panel {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}
+.player-panel header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  padding: .44rem .66rem;
+  background: var(--tint);
+}
+.player-panel h2 { font-size: .97rem; }
+.player-choice-status {
+  padding: .13rem .46rem;
+  border: 1px solid #29223a34;
+  border-radius: 6px;
+  color: #504560;
+  background: var(--panel);
+  font-size: .73rem;
+  font-weight: 800;
+}
+.player-panel[data-state=acting] .player-choice-status { color: #fff; background: var(--ink); }
+.player-panel[data-state=guard] .player-choice-status { color: #fff; background: #286483; }
+.player-moves { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .45rem; padding: .64rem; }
+.player-move {
+  display: flex;
+  align-items: center;
+  gap: .52rem;
+  min-height: 51px;
+  padding: .35rem .46rem;
+  border-color: var(--line);
+  text-align: left;
+  touch-action: manipulation;
+  user-select: none;
+}
+.player-move:hover:enabled, .player-move[data-held] { background: var(--tint); }
+.player-move[data-held] { border-color: var(--accent); }
+.player-move kbd {
+  display: grid;
+  place-items: center;
+  min-width: 1.72rem;
+  min-height: 1.65rem;
+  padding: .085rem .23rem;
+  border: 1px solid #29223a3d;
+  border-radius: 5px;
+  background: var(--tint);
+  color: var(--ink);
+  font: 850 .9rem/1.1 system-ui, sans-serif;
+}
+.player-move strong, .player-move small { display: block; }
+.player-move strong { font-size: .86rem; overflow-wrap: anywhere; }
+.player-move small { color: var(--muted); font-size: .68rem; }
+.player-move:disabled kbd { color: #726880; background: #f8f5fb; }
 .battle-controls { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .65rem; margin: 1.12rem 0; }
 .speed-options { display: flex; gap: .45rem; align-items: center; font-size: .85rem; }
 .speed-options button[aria-pressed=true]:enabled { background: var(--lilac); border-color: var(--purple); }
 .battle-history { padding: .8rem 1rem; background: var(--panel); border: 1px solid var(--ink); border-radius: 12px; }
+#battle[data-mode=local] .battle-history { margin-top: 1.12rem; }
 .battle-history h2 { font-size: 1rem; margin-bottom: .3rem; }
 #battle-log { max-height: 155px; overflow: auto; padding-left: 1.55rem; font-size: .82rem; scrollbar-color: #b8a7c9 #f8f3fa; }
 #battle-log li { padding: .18rem .22rem; border-bottom: 1px solid #eee8ed; }
 #battle-log [data-action=heal] { color: #23664e; }
+#battle-log [data-action=guard] { color: #286483; }
 #battle-log [data-action=result] { color: var(--purple); font-weight: 900; }
 .battle-result { display: flex; align-items: flex-start; justify-content: center; gap: clamp(1rem, 5vw, 3rem); margin-top: 1.55rem; }
 .result-summary { max-width: 350px; padding: 1rem 0; }
@@ -346,6 +432,11 @@ meter::-moz-meter-bar { border: 0; border-radius: 99px; background: var(--accent
   .toolbar button { min-height: 40px; }
   .battle-result { flex-direction: column; }
   #winner-card { flex-basis: auto; width: min(100%, 360px); }
+  .player-panel header { gap: .25rem; padding-inline: .48rem; }
+  .player-panel h2 { font-size: .84rem; white-space: nowrap; }
+  .player-choice-status { padding-inline: .3rem; font-size: .68rem; white-space: nowrap; }
+  .player-moves { grid-template-columns: 1fr; padding: .43rem; }
+  .player-move { min-height: 43px; padding-inline: .37rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1,4 +1,7 @@
 const MAX_ROUNDS = 30;
+const LIVE_ANIMATION_MS = 330;
+export const GUARD = 'guard';
+export const GUARD_REDUCTION = 40;
 const beats = { fire: 'grass', grass: 'earth', earth: 'thunder', thunder: 'water', water: 'fire' };
 
 function chooseSkill(skills, isLow, random) {
@@ -20,7 +23,7 @@ function elementMultiplier(attacker, defender) {
   return 1;
 }
 
-function act(actor, target, skill, random) {
+function act(actor, target, skill, random, guarded) {
   const { name, stats, element } = actor.monster;
   const result = { type: skill.type, damage: 0, heal: 0 };
   const action = name + ' 使用「' + skill.name + '」';
@@ -55,46 +58,87 @@ function act(actor, target, skill, random) {
   const attack = stats.attack * (1 + actor.buffs.attack * 0.2);
   const defense = target.monster.stats.defense * (1 + target.buffs.defense * 0.2);
   const base = Math.max(1, attack * skill.power / 50 - defense * 0.5);
-  result.damage = Math.round(base * elementMultiplier(element, target.monster.element) * (0.9 + random() * 0.2));
+  const guardMultiplier = guarded ? 1 - GUARD_REDUCTION / 100 : 1;
+  result.damage = Math.round(base * elementMultiplier(element, target.monster.element) *
+    (0.9 + random() * 0.2) * guardMultiplier);
+  if (guarded) result.guarded = true;
   target.hp = Math.max(0, Math.round((target.hp - result.damage) * 10) / 10);
-  result.text = action + '，對 ' + target.monster.name + ' 造成 ' + result.damage + ' 點傷害。';
+  result.text = action + '，對 ' + target.monster.name + ' 造成 ' + result.damage + ' 點傷害' +
+    (guarded ? '（防禦減傷）。' : '。');
   return result;
 }
 
-// 戰鬥只使用輸入數值，不讀 DOM，也不改動原始怪獸。測試可傳入固定亂數函式。
+const fighter = (id, monster) => ({ id, monster, hp: monster.stats.hp, buffs: { attack: 0, defense: 0 } });
+
+function resultEvent(a, b, round) {
+  // 用交叉乘法比 HP 比例，保留回復產生的十分位。
+  const scoreA = Math.round(a.hp * 10) * b.monster.stats.hp;
+  const scoreB = Math.round(b.hp * 10) * a.monster.stats.hp;
+  const winner = scoreA === scoreB ? null : scoreA > scoreB ? 'A' : 'B';
+  const knockout = a.hp === 0 || b.hp === 0;
+  const label = winner === 'A' ? a.monster.name : b.monster.name;
+  const text = winner === null
+    ? '30 回合結束，雙方剩餘 HP 比例相同，平手。'
+    : (knockout ? '擊倒決勝，' : '30 回合結束，依剩餘 HP 比例判定，') + label + '（' + winner + '）獲勝！';
+  return {
+    round, actor: null, target: null, skill: null, damage: 0, heal: 0,
+    type: 'result', winner, knockout, hpA: a.hp, hpB: b.hp, text,
+  };
+}
+
+// 自動對戰依舊以回合推進，技能在角色出手時抽選。
 export function simulateBattle(monsterA, monsterB, random = Math.random) {
-  const fighter = (id, monster) => ({ id, monster, hp: monster.stats.hp, buffs: { attack: 0, defense: 0 } });
   const a = fighter('A', monsterA);
   const b = fighter('B', monsterB);
-  const events = [];
   const speedDifference = monsterA.stats.speed - monsterB.stats.speed;
-
+  const events = [];
   for (let round = 1; round <= MAX_ROUNDS && a.hp > 0 && b.hp > 0; round++) {
     const aFirst = speedDifference === 0 ? random() < 0.5 : speedDifference > 0;
     const order = aFirst ? [a, b] : [b, a];
     for (const actor of order) {
       const target = actor === a ? b : a;
       const skill = chooseSkill(actor.monster.skills, actor.hp / actor.monster.stats.hp < 0.3, random);
-      const result = act(actor, target, skill, random);
+      const result = act(actor, target, skill, random, false);
       events.push({ round, actor: actor.id, target: target.id, skill: skill.name, ...result, hpA: a.hp, hpB: b.hp });
       if (target.hp === 0) break;
     }
   }
-
-  // 用交叉乘法比 HP 比例，保留回復產生的十分位。
-  const scoreA = Math.round(a.hp * 10) * monsterB.stats.hp;
-  const scoreB = Math.round(b.hp * 10) * monsterA.stats.hp;
-  const winner = scoreA === scoreB ? null : scoreA > scoreB ? 'A' : 'B';
-  const knockout = a.hp === 0 || b.hp === 0;
-  const label = winner === 'A' ? monsterA.name : monsterB.name;
-  const text = winner === null
-    ? '30 回合結束，雙方剩餘 HP 比例相同，平手。'
-    : (knockout ? '擊倒決勝，' : '30 回合結束，依剩餘 HP 比例判定，') + label + '（' + winner + '）獲勝！';
-  events.push({
-    round: events.at(-1).round, actor: null, target: null, skill: null, damage: 0, heal: 0,
-    type: 'result', winner, knockout, hpA: a.hp, hpB: b.hp, text,
-  });
+  events.push(resultEvent(a, b, events.at(-1).round));
   return events;
+}
+
+export function createRealtimeBattle(monsterA, monsterB, random = Math.random) {
+  const a = fighter('A', monsterA);
+  const b = fighter('B', monsterB);
+  const fighters = { A: a, B: b };
+  const guarding = { A: false, B: false };
+  let finished = false;
+
+  return {
+    get finished() { return finished; },
+    setGuard(side, enabled) {
+      if (finished || guarding[side] === enabled) return null;
+      guarding[side] = enabled;
+      return enabled ? {
+        actor: side, type: GUARD, hpA: a.hp, hpB: b.hp,
+        text: fighters[side].monster.name + ' 採取防禦，按住期間受到的傷害降低 ' + GUARD_REDUCTION + '%。',
+      } : null;
+    },
+    useSkill(side, index) {
+      if (finished || guarding[side]) return [];
+      const actor = fighters[side];
+      const target = actor === a ? b : a;
+      const skill = actor.monster.skills[index];
+      if (!Number.isInteger(index) || !skill) throw new RangeError('Select a valid skill.');
+      const result = act(actor, target, skill, random, guarding[target.id]);
+      const events = [{ actor: side, target: target.id, skill: skill.name, ...result, hpA: a.hp, hpB: b.hp }];
+      if (target.hp === 0) {
+        finished = true;
+        events.push(resultEvent(a, b));
+      }
+      return events;
+    },
+  };
 }
 
 export function createBattlePlayer(arena, mountArena) {
@@ -105,6 +149,7 @@ export function createBattlePlayer(arena, mountArena) {
   const round = arena.querySelector('#round');
   const log = arena.querySelector('#battle-log');
   const skip = arena.querySelector('#skip-battle');
+  const playbackControls = arena.querySelector('.battle-controls');
   const speeds = [...arena.querySelectorAll('[data-speed]')];
   const stage = arena.querySelector('#battle-scene');
   const fallback = stage.querySelector('.arena-fallback');
@@ -117,6 +162,7 @@ export function createBattlePlayer(arena, mountArena) {
   let position = 0;
   let maxHp;
   let onEnd;
+  let realtime;
   let visual;
 
   function updateHp(side, hp) {
@@ -127,40 +173,56 @@ export function createBattlePlayer(arena, mountArena) {
     track.firstElementChild.style.width = (100 * hp / maxHp[side]) + '%';
   }
 
-  function animateEvent(event) {
+  function animateEvent(event, duration) {
     const labels = {
-      attack: '−' + event.damage, heal: '+' + event.heal, dodge: '閃避', buff: '強化',
+      attack: '−' + event.damage, heal: '+' + event.heal, dodge: '閃避', buff: '強化', guard: '防禦',
     };
     const number = document.createElement('span');
     number.className = 'floating-number ' + event.type;
+    if (event.guarded) number.classList.add('guarded');
     number.dataset.side = event.type === 'attack' || event.type === 'dodge' ? event.target : event.actor;
     number.textContent = labels[event.type];
     feedback.append(number);
     number.animate(
       [{ opacity: 0, offset: 0.26, transform: 'translate(-50%, 4px)' },
         { opacity: 1, offset: 0.47 }, { opacity: 0, transform: 'translate(-50%, -33px)' }],
-      { duration: 610 / speed, easing: 'ease-out' },
+      { duration, easing: 'ease-out' },
     ).finished.catch(() => {}).finally(() => number.remove());
   }
 
   function showEvent(event, animate) {
     const motion = animate && !reducedMotion.matches;
-    visual?.play(event, speed, motion);
+    const playbackSpeed = realtime ? 1 : speed;
+    const duration = realtime ? LIVE_ANIMATION_MS : 610 / playbackSpeed;
+    visual?.play(event, playbackSpeed, motion, duration);
     updateHp('A', event.hpA);
     updateHp('B', event.hpB);
-    round.textContent = event.type === 'result' ? '對戰結束 · 共 ' + event.round + ' 回合' : '第 ' + event.round + ' 回合';
+    if (realtime) {
+      if (event.type === 'result') round.textContent = '對戰結束';
+    } else {
+      round.textContent = event.type === 'result' ? '對戰結束 · 共 ' + event.round + ' 回合' : '第 ' + event.round + ' 回合';
+    }
     const item = document.createElement('li');
-    item.textContent = event.type === 'result' ? event.text : '第 ' + event.round + ' 回合 · ' + event.text;
+    item.textContent = realtime || event.type === 'result' ? event.text : '第 ' + event.round + ' 回合 · ' + event.text;
     item.dataset.action = event.type;
     log.append(item);
-    if (event.type === 'result') {
-      skip.disabled = true;
-      for (const button of speeds) button.disabled = true;
-      if (motion && visual && event.winner) timer = setTimeout(() => onEnd(event), 685 / speed);
-      else onEnd(event);
-    } else if (motion) {
-      animateEvent(event);
-    }
+    if (realtime && log.children.length > 100) log.firstElementChild.remove();
+    if (event.type !== 'result' && motion) animateEvent(event, duration);
+  }
+
+  function finishResult(result, animate) {
+    for (const button of speeds) button.disabled = true;
+    if (animate && !reducedMotion.matches && visual && result.winner) {
+      timer = setTimeout(() => onEnd(result), 685 / (realtime ? 1 : speed));
+    } else onEnd(result);
+  }
+
+  function finishPlayback(animate) {
+    const last = events.at(-1);
+    events = [];
+    position = 0;
+    skip.disabled = true;
+    finishResult(last, animate);
   }
 
   function schedule() {
@@ -168,6 +230,7 @@ export function createBattlePlayer(arena, mountArena) {
       showEvent(events[position++], true);
       log.scrollTop = log.scrollHeight;
       if (position < events.length) schedule();
+      else finishPlayback(true);
     }, 670 / speed);
   }
 
@@ -183,15 +246,22 @@ export function createBattlePlayer(arena, mountArena) {
   }
 
   skip.addEventListener('click', () => {
+    if (!events.length) return;
     clearTimeout(timer);
     for (const animation of feedback.getAnimations({ subtree: true })) animation.cancel();
     feedback.replaceChildren();
-    while (position < events.length) showEvent(events[position++], false);
+    if (position === events.length) visual?.play(events.at(-1), speed, false);
+    else while (position < events.length) showEvent(events[position++], false);
     log.scrollTop = log.scrollHeight;
+    finishPlayback(false);
   });
 
   function stop() {
     clearTimeout(timer);
+    events = [];
+    position = 0;
+    onEnd = null;
+    skip.disabled = true;
     for (const animation of feedback.getAnimations({ subtree: true })) animation.cancel();
     feedback.replaceChildren();
     visual?.dispose();
@@ -200,11 +270,10 @@ export function createBattlePlayer(arena, mountArena) {
 
   return {
     stop,
-    play(nextEvents, monsters, images, finish) {
+    start(monsters, images, finish, twoPlayers) {
       stop();
-      events = nextEvents;
       onEnd = finish;
-      position = 0;
+      realtime = twoPlayers;
       maxHp = { A: monsters[0].stats.hp, B: monsters[1].stats.hp };
       visual = mountArena(stage, monsters);
       fallback.hidden = status.hidden = Boolean(visual);
@@ -220,11 +289,35 @@ export function createBattlePlayer(arena, mountArena) {
         track.setAttribute('aria-valuemax', maxHp[side]);
         updateHp(side, maxHp[side]);
       });
-      round.textContent = '第 1 回合';
+      round.textContent = realtime ? '雙人即時對戰' : '第 1 回合';
       log.replaceChildren();
-      skip.disabled = false;
+      playbackControls.hidden = realtime;
       for (const button of speeds) button.disabled = false;
+    },
+    play(nextEvents) {
+      events = nextEvents;
+      position = 0;
+      skip.disabled = false;
       schedule();
+    },
+    showLive(nextEvents) {
+      for (const event of nextEvents) {
+        if (event.type !== 'result') {
+          showEvent(event, true);
+          log.scrollTop = log.scrollHeight;
+          continue;
+        }
+        const reveal = () => {
+          showEvent(event, true);
+          log.scrollTop = log.scrollHeight;
+          finishResult(event, true);
+        };
+        if (reducedMotion.matches) reveal();
+        else timer = setTimeout(reveal, LIVE_ANIMATION_MS);
+      }
+    },
+    setGuarding(side, enabled) {
+      visual?.setGuarding(side, enabled);
     },
   };
 }

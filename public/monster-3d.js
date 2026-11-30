@@ -294,6 +294,14 @@ function stageEffects(scene) {
   return { group, ring, sparks, material };
 }
 
+function motionProgress(motion, now, reduced) {
+  return motion && !reduced ? clamp((now - motion.start) / motion.duration) : 1;
+}
+
+function movementPulse(progress) {
+  return progress < 0.34 ? ease(progress / 0.34) : 1 - ease((progress - 0.34) / 0.66);
+}
+
 export function mountArena(host, monsters) {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 40);
@@ -309,11 +317,14 @@ export function mountArena(host, monsters) {
     const shadow = flatDisc(0.82, 0x20182d, 0.42, 0.011);
     stand.position.x = rim.position.x = shadow.position.x = fighterPositions[side];
     shadow.scale.y = 0.69;
-    scene.add(stand, rim, shadow, monster.root);
-    fighters[side] = { ...monster, shadow, element: monsters[index].element };
+    const shield = new THREE.Mesh(new THREE.SphereGeometry(0.94, 24, 18),
+      new THREE.MeshBasicMaterial({ color: 0xa6e9ff, transparent: true, opacity: 0.19, depthWrite: false }));
+    shield.visible = false;
+    scene.add(stand, rim, shadow, monster.root, shield);
+    fighters[side] = {
+      ...monster, shadow, shield, guarding: false, fx: stageEffects(scene), element: monsters[index].element,
+    };
   }
-  const fx = stageEffects(scene);
-  let current;
   let winner = null;
   let victoryAt = 0;
   let victoryDuration = 660;
@@ -321,56 +332,66 @@ export function mountArena(host, monsters) {
 
   function render(now, reduced) {
     const time = reduced ? 0 : now / 1000;
-    const event = current?.event;
-    const progress = event && !reduced ? clamp((now - current.start) / current.duration) : 1;
-    const charge = progress < 0.34 ? ease(progress / 0.34) : 1 - ease((progress - 0.34) / 0.66);
-    const reaction = progress > 0.34 ? Math.sin(halfTurn * (progress - 0.34) / 0.66) : 0;
     for (const side of ['A', 'B']) {
       const fighter = fighters[side];
       const toward = side === 'A' ? 1 : -1;
-      const acting = side === event?.actor;
-      const receiving = side === event?.target;
-      const striking = event?.type === 'attack' || event?.type === 'dodge';
-      const fall = down[side] ? (receiving && progress < 1 ? ease(clamp((progress - 0.34) / 0.47)) : 1) : 0;
+      const action = fighter.action?.event;
+      const impact = fighter.impact?.event;
+      const progress = motionProgress(fighter.action, now, reduced);
+      const incoming = motionProgress(fighter.impact, now, reduced);
+      const charge = movementPulse(progress);
+      const recoil = incoming > 0.34 ? Math.sin(halfTurn * (incoming - 0.34) / 0.66) : 0;
+      const striking = action?.type === 'attack' || action?.type === 'dodge';
+      const hit = impact?.type === 'attack';
+      const dodge = impact?.type === 'dodge' ? movementPulse(incoming) : 0;
+      const fall = down[side] ? ease(clamp((incoming - 0.34) / 0.47)) : 0;
+      const bracing = fighter.guarding && !down[side];
       const victory = side === winner ? Math.sin(halfTurn * clamp((now - victoryAt) / victoryDuration)) : 0;
       fighter.root.position.set(
-        fighterPositions[side] + (acting && striking ? toward * charge * 1.16 : 0) -
-          (receiving && event.type === 'attack' ? toward * reaction * 0.27 : 0),
+        fighterPositions[side] + (striking ? toward * charge * 1.16 : 0) -
+          (hit ? toward * recoil * (impact.guarded ? 0.09 : 0.27) : 0),
         0,
-        receiving && event.type === 'dodge' ? -charge * 0.59 : 0,
+        -dodge * 0.59,
       );
-      fighter.root.rotation.y = toward * (0.78 + (acting && striking ? charge * 0.51 : 0));
+      fighter.root.rotation.y = toward * (0.78 + (striking ? charge * 0.51 : 0));
       fighter.pose.position.y = ((Math.sin(time * 4 + toward) + 1) * 0.028 +
-        (acting ? charge * (striking ? 0.17 : 0.26) : 0) +
-        (receiving && event.type === 'dodge' ? charge * 0.39 : 0) +
+        charge * (striking ? 0.17 : 0.26) + dodge * 0.39 +
         (reduced ? 0 : victory * 0.48)) * (1 - fall) + fall * 0.23;
-      fighter.pose.rotation.x = (acting && striking ? charge * 0.24 : 0) -
-        (receiving && event.type === 'attack' ? reaction * 0.22 : 0);
+      fighter.pose.rotation.x = (striking ? charge * 0.24 : 0) - (hit ? recoil * 0.22 : 0);
       fighter.pose.rotation.z = toward * fall * 1.43;
+      fighter.pose.scale.y = bracing ? 0.9 : 1;
       fighter.shadow.position.x = fighter.root.position.x;
       fighter.shadow.position.z = fighter.root.position.z;
-      idleParts(fighter, time, fall ? 0 : acting ? charge : 0);
+      fighter.shield.visible = bracing;
+      fighter.shield.position.set(fighter.root.position.x, 0.78, fighter.root.position.z);
+      idleParts(fighter, time, fall ? 0 : charge);
     }
 
-    const impact = event?.type === 'attack';
-    const casting = event?.type === 'heal' || event?.type === 'buff';
-    const age = clamp((progress - (impact ? 0.28 : 0.13)) / 0.68);
-    fx.group.visible = age > 0 && age < 1 && (impact || casting);
-    if (!fx.group.visible) return;
-    const source = fighters[impact ? event.target : event.actor].root;
-    fx.group.position.set(source.position.x, impact ? 0.99 : 0.18, source.position.z);
-    fx.material.color.setHex(event.type === 'heal' ? 0x9cffa6
-      : event.type === 'buff' ? 0xffe183 : elementColors[fighters[event.actor].element]);
-    fx.material.opacity = Math.sin(halfTurn * age) * 0.92;
-    fx.ring.rotation.x = impact ? -0.34 : -halfTurn / 2;
-    fx.ring.scale.setScalar(0.32 + age * 1.55);
-    fx.sparks.forEach((spark, index) => {
-      const angle = index * halfTurn * 2 / fx.sparks.length;
-      const spread = 0.3 + age * 0.66;
-      spark.position.set(Math.cos(angle) * spread, impact ? Math.sin(angle) * spread : age * (1.12 + index % 3 * 0.18), Math.sin(angle) * 0.43);
-      spark.rotation.y = angle + age * 3;
-      spark.scale.setScalar(1 - age * 0.63);
-    });
+    for (const fighter of Object.values(fighters)) {
+      const event = fighter.action?.event;
+      const progress = motionProgress(fighter.action, now, reduced);
+      const impact = event?.type === 'attack';
+      const casting = event?.type === 'heal' || event?.type === 'buff';
+      const age = clamp((progress - (impact ? 0.28 : 0.13)) / 0.68);
+      const { fx } = fighter;
+      fx.group.visible = age > 0 && age < 1 && (impact || casting);
+      if (!fx.group.visible) continue;
+      const source = fighters[impact ? event.target : event.actor].root;
+      fx.group.position.set(source.position.x, impact ? 0.99 : 0.18, source.position.z);
+      fx.material.color.setHex(event.guarded ? 0xa6e9ff : event.type === 'heal' ? 0x9cffa6
+        : event.type === 'buff' ? 0xffe183 : elementColors[fighter.element]);
+      fx.material.opacity = Math.sin(halfTurn * age) * 0.92;
+      fx.ring.rotation.x = impact ? -0.34 : -halfTurn / 2;
+      fx.ring.scale.setScalar(0.32 + age * 1.55);
+      fx.sparks.forEach((spark, index) => {
+        const angle = index * halfTurn * 2 / fx.sparks.length;
+        const spread = 0.3 + age * 0.66;
+        spark.position.set(Math.cos(angle) * spread,
+          impact ? Math.sin(angle) * spread : age * (1.12 + index % 3 * 0.18), Math.sin(angle) * 0.43);
+        spark.rotation.y = angle + age * 3;
+        spark.scale.setScalar(1 - age * 0.63);
+      });
+    }
   }
 
   const surface = attachRenderer(host, scene, camera, render, (view) => {
@@ -383,17 +404,25 @@ export function mountArena(host, monsters) {
     return null;
   }
   return {
-    play(event, speed, animate) {
+    play(event, speed, animate, duration) {
       down.A = event.hpA === 0;
       down.B = event.hpB === 0;
-      current = animate && event.type !== 'result'
-        ? { event, start: performance.now(), duration: 610 / speed }
-        : null;
+      if (!animate || event.type === 'result') {
+        for (const fighter of Object.values(fighters)) fighter.action = fighter.impact = null;
+      } else if (event.type !== 'guard') {
+        const motion = { event, start: performance.now(), duration };
+        fighters[event.actor].action = motion;
+        if (event.type === 'attack' || event.type === 'dodge') fighters[event.target].impact = motion;
+      }
       if (event.type === 'result' && animate) {
         winner = event.winner;
         victoryAt = performance.now();
         victoryDuration = 660 / speed;
       }
+      surface.invalidate();
+    },
+    setGuarding(side, enabled) {
+      fighters[side].guarding = enabled;
       surface.invalidate();
     },
     dispose() {
