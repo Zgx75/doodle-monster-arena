@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f8f1e5">
+  <title>塗鴉怪獸競技場</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/bestiary.css">
+  <script type="importmap">
+    { "imports": { "three": "/vendor/three/three.module.js" } }
+  </script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="brand"><span aria-hidden="true">✷</span> 塗鴉怪獸實驗室</div>
+    <nav class="main-nav" aria-label="遊戲模式">
+      <a id="nav-draw" href="#draw" aria-current="page">自畫怪獸</a>
+      <a id="nav-bestiary" href="#bestiary">怪獸圖鑑</a>
+    </nav>
+    <ol id="steps" class="steps" aria-label="遊戲進度">
+      <li data-step="draw" aria-current="step"><span>1</span> 準備圖片</li>
+      <li data-step="cards"><span>2</span> 看圖鑑</li>
+      <li data-step="battle"><span>3</span> 開打</li>
+    </ol>
+  </header>
+  <main>
+    <section id="draw" aria-labelledby="draw-title">
+      <div class="section-heading">
+        <h1 id="draw-title" tabindex="-1">塗鴉怪獸競技場<span>！</span></h1>
+        <p>畫下或上傳兩隻怪獸，讓牠們變成立體角色，在競技場交手。</p>
+      </div>
+      <div id="drawing-boards" class="drawing-grid"></div>
+      <div class="actions">
+        <button id="generate" class="primary" disabled>生成 3D 怪獸 <span aria-hidden="true">✦</span></button>
+        <p id="generation-mode" class="mode-note"></p>
+        <p id="draw-message" class="message" role="status" aria-live="polite"></p>
+      </div>
+    </section>
+
+    <section id="cards" aria-labelledby="cards-title" hidden>
+      <div class="section-heading">
+        <h1 id="cards-title" tabindex="-1">怪獸圖鑑<span>！</span></h1>
+        <p id="source-info"></p>
+      </div>
+      <div class="card-grid">
+        <div id="card-a"></div>
+        <aside id="comparison">
+          <h2>能力比較</h2>
+          <ul></ul>
+        </aside>
+        <div id="card-b"></div>
+      </div>
+      <div class="actions">
+        <div class="button-row">
+          <button id="edit-drawings">返回畫布</button>
+          <button id="regenerate">重新生成</button>
+          <button id="start-battle" class="primary">開始對戰 <span aria-hidden="true">⚡</span></button>
+        </div>
+        <p id="cards-message" class="message" role="status" aria-live="polite"></p>
+      </div>
+    </section>
+
+    <section id="bestiary" aria-labelledby="bestiary-title" hidden>
+      <header class="bestiary-heading">
+        <h1 id="bestiary-title" tabindex="-1">怪獸圖鑑</h1>
+        <p>選兩隻怪獸，直接進入 3D 對戰。</p>
+      </header>
+      <div id="preset-roster" class="preset-roster" role="group" aria-label="選擇兩隻預設怪獸"></div>
+      <div class="roster-tray">
+        <div class="roster-picks" role="status" aria-live="polite">
+          <span><b>A</b><span id="pick-a">尚未選擇</span></span>
+          <span><b>B</b><span id="pick-b">尚未選擇</span></span>
+        </div>
+        <button id="start-preset-battle" class="primary" type="button" disabled>開始對戰 <span aria-hidden="true">⚡</span></button>
+      </div>
+    </section>
+
+    <section id="battle" aria-labelledby="battle-title" hidden>
+      <div class="section-heading">
+        <h1 id="battle-title" tabindex="-1">怪獸對戰<span>！</span></h1>
+        <p id="round">第 1 回合</p>
+      </div>
+      <div class="arena">
+        <div id="fighter-a" class="fighter side-a">
+          <h2></h2>
+          <div class="hp-caption"><span>生命值</span><strong></strong></div>
+          <div class="hp-track" role="progressbar"><div class="hp-fill"></div></div>
+        </div>
+        <div class="arena-vs" aria-hidden="true">VS</div>
+        <div id="fighter-b" class="fighter side-b">
+          <h2></h2>
+          <div class="hp-caption"><span>生命值</span><strong></strong></div>
+          <div class="hp-track" role="progressbar"><div class="hp-fill"></div></div>
+        </div>
+        <div id="battle-scene" class="battle-scene" role="img" aria-label="兩隻 3D 怪獸的對戰場景">
+          <div class="arena-fallback" hidden>
+            <img width="512" height="333" alt="">
+            <img width="512" height="333" alt="">
+          </div>
+          <div class="combat-feedback" aria-hidden="true"></div>
+        </div>
+      </div>
+      <p id="arena-status" class="mode-note" role="status" hidden>此瀏覽器無法顯示 3D 場景，仍可查看血量和戰鬥紀錄。</p>
+      <div class="battle-controls">
+        <div class="speed-options" role="group" aria-label="播放速度">
+          <span>速度</span>
+          <button id="speed-1" type="button" data-speed="1" aria-pressed="true">1×</button>
+          <button id="speed-2" type="button" data-speed="2" aria-pressed="false">2×</button>
+        </div>
+        <button id="skip-battle" type="button">跳過動畫 →</button>
+      </div>
+      <div class="battle-history">
+        <h2 id="log-title">戰鬥紀錄</h2>
+        <ol id="battle-log" aria-labelledby="log-title" tabindex="0"></ol>
+      </div>
+      <div id="battle-result" class="battle-result" hidden>
+        <div class="result-summary">
+          <h2 id="result-title" tabindex="-1"></h2>
+          <p id="result-description"></p>
+          <div class="replay-actions">
+            <label id="keep-drawings-option"><input id="keep-drawings" type="checkbox" checked> 保留兩張圖片</label>
+            <button id="replay" class="primary">再來一場 <span aria-hidden="true">↻</span></button>
+          </div>
+        </div>
+        <div id="winner-card"></div>
+      </div>
+    </section>
+
+    <template id="preset-template">
+      <button class="preset-card" type="button" aria-pressed="false">
+        <span class="preset-art">
+          <img width="520" height="390" loading="lazy" alt="">
+          <span class="preset-element"></span>
+          <span class="preset-pick" hidden></span>
+        </span>
+        <span class="preset-copy">
+          <strong class="preset-name"></strong>
+          <span class="preset-style"></span>
+          <span class="preset-story"></span>
+        </span>
+      </button>
+    </template>
+
+    <template id="card-template">
+      <article class="monster-card">
+        <div class="card-heading"><span class="side-label"></span><h2></h2><span class="element"></span></div>
+        <div class="model-preview"></div>
+        <p class="model-hint">拖曳模型或按左右方向鍵旋轉</p>
+        <details class="source-drawing">
+          <summary>查看原始圖片</summary>
+          <img class="portrait" width="512" height="333" alt="">
+        </details>
+        <ul class="features" aria-label="外觀特徵"></ul>
+        <p class="story"></p>
+        <div class="stats" aria-label="能力數值"></div>
+        <h3>技能</h3>
+        <ul class="skills"></ul>
+      </article>
+    </template>
+
+    <template id="board-template">
+      <article class="board">
+        <div class="board-heading">
+          <h2><span class="side-label"></span><span class="board-title"></span></h2>
+          <span class="board-hint"></span>
+        </div>
+        <div class="canvas-frame">
+          <div class="canvas-placeholder" aria-hidden="true"><span>✎</span>在這裡畫怪獸</div>
+          <canvas width="640" height="416"></canvas>
+        </div>
+        <div class="drawing-status">
+          <span class="ink-state" role="status">尚無圖片</span>
+          <span>滑鼠或手指皆可繪圖</span>
+        </div>
+        <div class="toolbar" role="group" aria-label="繪圖工具">
+          <button type="button" data-tool="pen" aria-pressed="true"><span aria-hidden="true">✎</span> 畫筆</button>
+          <button type="button" data-tool="eraser" aria-pressed="false">橡皮擦</button>
+          <label class="color-control">顏色 <input type="color" value="#262241"></label>
+          <label class="size-control">粗細 <input type="range" min="2" max="36" value="8"></label>
+          <button type="button" data-tool="undo" disabled>復原</button>
+          <button type="button" data-tool="clear" disabled>清除</button>
+          <button type="button" data-tool="upload">上傳圖片</button>
+          <input type="file" accept="image/png,image/jpeg,image/webp" hidden>
+        </div>
+      </article>
+    </template>
+  </main>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
